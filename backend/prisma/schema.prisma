@@ -1,0 +1,175 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  DIRECTOR
+  MANAGER
+  SUPERVISOR
+  AGENT
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  HALF_DAY
+  INCOMPLETE
+}
+
+enum PunchDirection {
+  IN
+  OUT
+}
+
+enum EditRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum AttendanceUploadStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum AbsenceType {
+  ANNOUNCED
+  UNANOUNCED
+}
+
+model User {
+  id            String   @id @default(uuid())
+  employeeId    String   @map("employee_id")
+  name          String
+  email         String
+  passwordHash  String   @map("password_hash")
+  role          Role     @default(AGENT)
+  supervisorId  String?  @map("supervisor_id")
+  deletedAt     DateTime? @map("deleted_at") // Soft delete timestamp
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  supervisor    User?    @relation("UserHierarchy", fields: [supervisorId], references: [id])
+  subordinates  User[]   @relation("UserHierarchy")
+
+  rawLogs                RawLog[]
+  attendance             Attendance[]
+  editRequests           EditRequest[]                 @relation("EditRequestor")
+  editApprovals          EditRequest[]                 @relation("EditApprover")
+  attendanceUploadRequests AttendanceUploadRequest[]   @relation("UploadRequestor")
+  attendanceUploadApprovals AttendanceUploadRequest[]  @relation("UploadApprover")
+  auditLogs              AuditLog[]
+
+  @@map("users")
+}
+
+model RawLog {
+  id         String         @id @default(uuid())
+  userId     String         @map("user_id")
+  employeeId String         @map("employee_id")
+  timestamp  DateTime
+  direction  PunchDirection
+  location   String
+  rawData    Json?          @map("raw_data")
+  uploadedAt DateTime       @default(now()) @map("uploaded_at")
+
+  user       User           @relation(fields: [userId], references: [id])
+
+  @@index([userId, timestamp])
+  @@index([employeeId])
+  @@map("raw_logs")
+}
+
+model Attendance {
+  id            String           @id @default(uuid())
+  userId        String           @map("user_id")
+  date          DateTime         @db.Date
+  firstIn       DateTime?        @map("first_in")
+  lastOut       DateTime?        @map("last_out")
+  totalMinutes  Int?             @map("total_minutes")
+  status        AttendanceStatus @default(INCOMPLETE)
+  absenceType   AbsenceType?     @map("absence_type") @default(UNANOUNCED) // UNANOUNCED by default for absences
+  isManualEdit  Boolean          @default(false) @map("is_manual_edit")
+  createdAt     DateTime         @default(now()) @map("created_at")
+  updatedAt     DateTime         @updatedAt @map("updated_at")
+
+  user          User             @relation(fields: [userId], references: [id])
+  anomalies     Anomaly[]
+
+  @@unique([userId, date])
+  @@index([date])
+  @@map("attendance")
+}
+
+model Anomaly {
+  id           String   @id @default(uuid())
+  attendanceId String   @map("attendance_id")
+  type         String   // MISSING_OUT, CONSECUTIVE_IN, NIGHT_SHIFT
+  description  String
+  resolved     Boolean  @default(false)
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  attendance   Attendance @relation(fields: [attendanceId], references: [id])
+
+  @@map("anomalies")
+}
+
+model EditRequest {
+  id          String            @id @default(uuid())
+  requestorId String            @map("requestor_id")
+  date        DateTime          @db.Date
+  reason      String
+  newFirstIn  DateTime?         @map("new_first_in")
+  newLastOut  DateTime?         @map("new_last_out")
+  status      EditRequestStatus @default(PENDING)
+  approverId  String?           @map("approver_id")
+  reviewNote  String?           @map("review_note")
+  createdAt   DateTime          @default(now()) @map("created_at")
+  updatedAt   DateTime          @updatedAt @map("updated_at")
+
+  requestor   User              @relation("EditRequestor", fields: [requestorId], references: [id])
+  approver    User?             @relation("EditApprover", fields: [approverId], references: [id])
+
+  @@map("edit_requests")
+}
+
+model AttendanceUploadRequest {
+  id            String                   @id @default(uuid())
+  requestorId   String                   @map("requestor_id")
+  fileName      String                   @map("file_name")
+  uploadDate    DateTime                 @map("upload_date") @db.Date
+  status        AttendanceUploadStatus   @default(PENDING)
+  approverId    String?                  @map("approver_id")
+  reviewNote    String?                  @map("review_note")
+  recordsCount  Int?                     @map("records_count")
+  createdAt     DateTime                 @default(now()) @map("created_at")
+  approvedAt    DateTime?                @map("approved_at")
+
+  requestor     User                     @relation("UploadRequestor", fields: [requestorId], references: [id])
+  approver      User?                    @relation("UploadApprover", fields: [approverId], references: [id])
+
+  @@map("attendance_upload_requests")
+}
+
+model AuditLog {
+  id           String   @id @default(uuid())
+  userId       String   @map("user_id")
+  action       String
+  targetUserId String?  @map("target_user_id")
+  targetDate   DateTime? @map("target_date") @db.Date
+  oldValue     Json?    @map("old_value")
+  newValue     Json?    @map("new_value")
+  reason       String?
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  user         User     @relation(fields: [userId], references: [id])
+
+  @@index([targetUserId, targetDate])
+  @@map("audit_logs")
+}
